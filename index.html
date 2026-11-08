@@ -669,7 +669,7 @@ function summarize(lines,items,category,vendor){
     /* a line of codes only ("ALI 591134 TQ12"): the name is on a following line ("TPMS SENS SNAP") */
     if(!/[A-Za-z]{4,}/.test(it.desc)&&/\d{3,}/.test(it.desc)){var nm=(it.after||[]).filter(function(x){return !amountsIn(x).length&&!NOT_SUMMARY.test(x)&&(x.match(/\b[A-Za-z]{4,}\b/g)||[]).length>=2;})[0];if(nm)it={desc:nm,amount:it.amount,part:it.part};}
     if(!it.amount&&/^\W*labou?r\b/i.test(it.desc))return;
-    var c=cleanItem(it.desc)+(it.part&&cleanItem(it.desc).indexOf('(part')<0?' (part '+it.part+')':'');if(/[A-Za-z]{3,}/.test(c))bits.push(c+(it.amount?' $'+it.amount.toFixed(2):''));});
+    var c=cleanItem(it.desc)+(it.part&&cleanItem(it.desc).indexOf('(part')<0?' (part '+it.part+')':'');var cb=c+(it.amount?' $'+it.amount.toFixed(2):'');if(/[A-Za-z]{3,}/.test(c)&&bits.indexOf(cb)<0)bits.push(cb);});
   /* then service titles printed without a price (e.g. "ExpressAlign Total Alignment") */
   if(!bits.length)lines.forEach(function(l){var t=l.replace(/[|\\\[\]{}_]+/g,' ').replace(/\s{2,}/g,' ').trim().replace(/^.*?\b\d{5}(?:-\d{4})?\b[\s,]*/,'');   /* address and service printed on one line: keep what follows the ZIP */
     if(t.length<6||t.length>60||!SERVICE_WORDS.test(t)||NOT_SUMMARY.test(t)||amountsIn(t).length||(vend&&t.toLowerCase().indexOf(vend.slice(0,12))>=0))return;
@@ -969,8 +969,8 @@ function newInvoice(files,opts){
       '<div class="row3"><div><label>Subtotal</label><input data-f="subtotal" inputmode="decimal"></div><div><label>Tax</label><input data-f="tax" inputmode="decimal"></div><div><label>Odometer</label><input data-f="odometer" inputmode="numeric"></div></div>'+
       '<div class="row2 hidden" data-oil><div><label>Next oil change (miles)</label><input data-f="next_oil_change_mi" inputmode="numeric" placeholder="From the receipt, else miles + 5,000"></div><div class="hint" style="align-self:end;margin:0 0 10px;font-size:12.5px;color:var(--ink2)">Oil changes need the odometer miles from the receipt.</div></div>'+
       '<div class="wash hidden" data-wash><label class="chk"><input type="checkbox" data-washon> Car wash membership for this car</label>'+
-        '<div data-washbody><p class="hint">Take a photo of the membership sticker on the windshield so we know which car has which sticker. You need it to manage or cancel the membership.</p>'+
-        '<div class="wrow"><label class="btn ghost" style="margin:0">📷 Sticker photo<input type="file" accept="image/*" capture="environment" data-sticker class="hidden"></label><img data-stickerimg class="hidden" alt="Sticker photo"></div>'+
+        '<div data-washbody><p class="hint">Add a photo of the membership sticker on the windshield (take one, or pick one from Photos) so we know which car has which sticker. You need it to manage or cancel the membership.</p>'+
+        '<div class="wrow"><label class="btn ghost" style="margin:0">📷 Take photo<input type="file" accept="image/*" capture="environment" data-sticker class="hidden"></label><label class="btn ghost" style="margin:0">🖼 From Photos<input type="file" accept="image/*" data-sticker class="hidden"></label><img data-stickerimg class="hidden" alt="Sticker photo"></div>'+
         '<div class="row2"><div><label>Sticker number</label><input data-w="sticker_no" autocomplete="off" placeholder="Printed on the sticker"></div><div><label>Member / barcode #</label><input data-w="member_no" autocomplete="off"></div></div>'+
         '<div class="row2"><div><label>Monthly price</label><input data-w="monthly_amount" inputmode="decimal"></div><div><label>Billing day</label><input data-w="billing_day" inputmode="numeric" placeholder="1 to 31"></div></div></div></div>'+
       '<label>Notes</label><textarea data-f="note" placeholder="Optional"></textarea>'+
@@ -1201,10 +1201,38 @@ $('invoices').addEventListener('change',function(e){
     fileToImg(sf).then(function(img){
       o.sticker=scaled(img,1600).toDataURL('image/jpeg',.85);var ti=card.querySelector('[data-stickerimg]');ti.src=o.sticker;ti.classList.remove('hidden');
       if(o.state==='ready')setStatus(o,'Sticker photo added. Reading its number…');
-      return ocr(forOcr(img)).then(function(tx){var n=stickerNumber(tx),si=card.querySelector('[data-w=sticker_no]');
-        if(n&&!si.value)si.value=n;if(o.state==='ready')setStatus(o,n?'Sticker number read. Check it, then save':'Type the number printed on the sticker',n?'':'warn');});
+      return ocr(forOcr(img)).then(function(tx){var n=stickerNumber(tx);return n||readSticker(img);}).then(function(n){
+        var si=card.querySelector('[data-w=sticker_no]'),mi=card.querySelector('[data-w=member_no]');
+        if(n&&!si.value)si.value=n;
+        /* Mister's windshield sticker barcode is the membership's barcode number too */
+        if(n&&mi&&!mi.value&&/mister/i.test((card.querySelector('[data-f=vendor]')||{}).value||''))mi.value=n;
+        if(o.state==='ready')setStatus(o,n?'Sticker number read. Check it, then save':'Type the number printed on the sticker',n?'':'warn');});
     }).catch(function(){toast('Could not open that photo');});}
 });
+/* A windshield sticker held up in a photo: the biggest bright-white strip (2 to 6 times wider than tall) is the
+   sticker. Its number is printed small under the barcode, so read narrow bands of the sticker's lower right one
+   line at a time and keep the digit string most reads agree on. */
+function stickerCrop(img){var W=img.naturalWidth||img.width,H=img.naturalHeight||img.height,k=400/Math.max(W,H),w=Math.max(1,Math.round(W*k)),h=Math.max(1,Math.round(H*k)),c=document.createElement('canvas');
+  c.width=w;c.height=h;var x=c.getContext('2d');x.drawImage(img,0,0,w,h);var d=x.getImageData(0,0,w,h).data,N=w*h,m=new Uint8Array(N),lum=new Float32Array(N),i;
+  for(i=0;i<N;i++)lum[i]=.3*d[i*4]+.59*d[i*4+1]+.11*d[i*4+2];
+  var srt=Array.prototype.slice.call(lum).sort(function(a,b){return a-b;}),thr=Math.max(170,srt[Math.floor(N*.85)]-10);
+  for(i=0;i<N;i++){var r=d[i*4],g=d[i*4+1],b=d[i*4+2];m[i]=(lum[i]>=thr&&Math.max(r,g,b)-Math.min(r,g,b)<50)?1:0;}
+  var seen=new Uint8Array(N),best=null;
+  for(i=0;i<N;i++){if(!m[i]||seen[i])continue;var st=[i],n=0,x0=w,y0=h,x1=0,y1=0;seen[i]=1;
+    while(st.length){var q=st.pop(),qx=q%w,qy=(q/w)|0;n++;if(qx<x0)x0=qx;if(qx>x1)x1=qx;if(qy<y0)y0=qy;if(qy>y1)y1=qy;
+      if(qx>0&&!seen[q-1]&&m[q-1]){seen[q-1]=1;st.push(q-1);}if(qx<w-1&&!seen[q+1]&&m[q+1]){seen[q+1]=1;st.push(q+1);}
+      if(qy>0&&!seen[q-w]&&m[q-w]){seen[q-w]=1;st.push(q-w);}if(qy<h-1&&!seen[q+w]&&m[q+w]){seen[q+w]=1;st.push(q+w);}}
+    var bw=x1-x0+1,bh=y1-y0+1,ar=bw/bh;if(ar>=1.8&&ar<=6&&n/(bw*bh)>.5&&bw>w*.2&&(!best||n>best.n))best={n:n,x0:x0,y0:y0,bw:bw,bh:bh};}
+  if(!best)return null;var sx=best.x0/k,sy=best.y0/k,sw=best.bw/k,sh=best.bh/k,up=Math.max(1,1800/sw),o=document.createElement('canvas');
+  o.width=Math.round(sw*up);o.height=Math.round(sh*up);var g2=o.getContext('2d');g2.imageSmoothingQuality='high';g2.drawImage(img,sx,sy,sw,sh,0,0,o.width,o.height);return o;}
+function readSticker(img){var cv=stickerCrop(img);if(!cv)return Promise.resolve('');
+  var band=function(a){var o=document.createElement('canvas');o.width=Math.round(cv.width*(a[1]-a[0]));o.height=Math.round(cv.height*(a[3]-a[2]));
+    o.getContext('2d').drawImage(cv,cv.width*a[0],cv.height*a[2],o.width,o.height,0,0,o.width,o.height);return o;};
+  var votes={},order=[],jobs=[];
+  [[.35,.98,.62,.88],[.3,1,.6,.9],[.3,1,.55,.95]].forEach(function(a){var b=band(a);
+    jobs.push(function(){return ocr(plateBand(b,0,1),null,'7');},function(){return ocr(forOcr(b),null,'7');});});
+  return jobs.reduce(function(p,j){return p.then(function(){return j().then(function(t){(String(t).match(/\d{8,16}/g)||[]).forEach(function(n){if(!votes[n]){votes[n]=0;order.push(n);}votes[n]++;});});});},Promise.resolve())
+    .then(function(){return order.slice().sort(function(a,b){return votes[b]-votes[a]||order.indexOf(a)-order.indexOf(b);})[0]||'';}).catch(function(){return '';});}
 /* the longest number-like code on the sticker photo (not a phone number, date or web address) */
 function stickerNumber(tx){var best='';String(tx||'').split(/\s+/).forEach(function(w){w=w.replace(/[^A-Za-z0-9\-]/g,'');
   if(w.length<5||w.length>20||!/\d{4,}/.test(w)||/^\d{3}-?\d{3}-?\d{4}$/.test(w)||/\d{1,2}-\d{1,2}-\d{2,4}/.test(w))return;if(w.replace(/\D/g,'').length>best.replace(/\D/g,'').length)best=w;});return best;}
