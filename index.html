@@ -77,6 +77,20 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--ink2);background:var(--bg);b
 .list li{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid var(--line);font-size:14px}
 .list li:first-child{border-top:none}
 .list b{font-variant-numeric:tabular-nums}
+.srch{width:100%;box-sizing:border-box;font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:10px 0 0;-webkit-appearance:none}
+.chips{display:flex;gap:7px;flex-wrap:wrap;margin:9px 0 0}
+.chips .chip{font:inherit;font-size:13px;padding:5px 12px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--ink2);cursor:pointer}
+.chips .chip.on{background:var(--brand);border-color:var(--brand);color:#fff}
+.srnote{font-size:12.5px;color:var(--ink3);margin:9px 0 0}
+.exlist li{align-items:flex-start;gap:10px}
+.exlist .exthumb{width:48px;height:48px;border-radius:9px;object-fit:cover;border:1px solid var(--line);flex:none;cursor:zoom-in;background:var(--bg)}
+.exlist .noimg{width:48px;height:48px;border-radius:9px;border:1px dashed var(--line);flex:none;display:flex;align-items:center;justify-content:center;color:var(--ink3)}
+.exlist .exmain{flex:1;min-width:0}
+.exlist .exveh{font-weight:650}
+.exlist .exmeta{color:var(--ink2);font-size:12.5px;margin-top:1px;word-break:break-word}
+.exlist .exli{color:var(--ink2);font-size:12px;margin-top:3px;line-height:1.5}
+.exlist mark{background:var(--warnbg);color:inherit;border-radius:3px;padding:0 1px}
+.exlist .examt{font-variant-numeric:tabular-nums;font-weight:650;white-space:nowrap}
 .gate{max-width:420px;margin:12vh auto 0}
 .gate h2{margin:0 0 6px}
 .tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:var(--bg);padding:4px;border-radius:12px;margin-bottom:6px}
@@ -94,7 +108,7 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--ink2);background:var(--bg);b
 <body>
 <header>
   <h1>Easy <b>Rentalz</b> · Invoices</h1>
-  <button id="recentBtn" class="hidden" type="button">Saved</button>
+  <button id="recentBtn" class="hidden" type="button">Search</button>
   <span id="who" class="who hidden"></span>
   <button id="lockBtn" class="hidden" type="button" title="Sign out on this phone">Sign out</button>
 </header>
@@ -157,8 +171,16 @@ pre{white-space:pre-wrap;font-size:12px;color:var(--ink2);background:var(--bg);b
     <div id="saveAllWrap" class="hidden" style="margin-bottom:14px"><button id="saveAll" class="btn good" style="width:100%">Save all ready invoices</button></div>
 
     <section id="recent" class="card hidden">
-      <div style="display:flex;justify-content:space-between;align-items:center"><b>Saved from phones</b><button class="x" id="recentClose" aria-label="Close">×</button></div>
-      <ul class="list" id="recentList"><li class="muted">Loading…</li></ul>
+      <div style="display:flex;justify-content:space-between;align-items:center"><b>Search expenses</b><button class="x" id="recentClose" aria-label="Close">×</button></div>
+      <input id="invSearch" class="srch" type="search" inputmode="search" placeholder="Part, vendor, vehicle, plate, invoice #…" autocomplete="off">
+      <div class="chips" id="invChips">
+        <button type="button" class="chip" data-q="AutoZone">AutoZone</button>
+        <button type="button" class="chip" data-q="Parts">Parts</button>
+        <button type="button" class="chip" data-q="Tires">Tires</button>
+        <button type="button" class="chip" data-q="Repair">Repair</button>
+      </div>
+      <p class="srnote" id="invNote">Tap a receipt to see the photo.</p>
+      <ul class="list exlist" id="recentList"><li class="muted">Loading…</li></ul>
     </section>
   </section>
 </main>
@@ -1251,13 +1273,38 @@ $('invoices').addEventListener('click',function(e){
   else if(t.closest('[data-another]')){e.preventDefault();o.splitGroup=o.splitGroup||newGroup();
     var k=copyInvoice(o,{ptext:o.ptext||o.text,blank:true,split:{manual:true},splitGroup:o.splitGroup});document.getElementById(k.id).scrollIntoView({block:'center'});}
   else if(t.closest('[data-del]')){if(o.state==='saved'||confirm('Remove this invoice? It has not been saved.')){card.remove();delete INV[o.id];updateSaveAll();}}
-  else if(t.tagName==='IMG'&&(t.closest('.thumbs')||t.hasAttribute('data-stickerimg'))){var lb=$('lb');lb.querySelector('img').src=t.src;lb.style.display='flex';}
+  else if(t.tagName==='IMG'&&(t.closest('.thumbs')||t.hasAttribute('data-stickerimg')||t.hasAttribute('data-recimg'))){var lb=$('lb');lb.querySelector('img').src=t.src;lb.style.display='flex';}
 });
 $('lb').onclick=function(){this.style.display='none';};
 $('saveAll').onclick=function(){var ids=Object.keys(INV).filter(function(k){return INV[k].state==='ready';});ids.reduce(function(p,k){return p.then(function(){return save(INV[k]);});},Promise.resolve());};
-$('recentBtn').onclick=function(){var r=$('recent');r.classList.remove('hidden');r.scrollIntoView({behavior:'smooth'});$('recentList').innerHTML='<li class="muted">Loading…</li>';
-  api('GET','?what=recent').then(function(j){var l=j.invoices||[];$('recentList').innerHTML=l.length?l.map(function(x){return '<li><span>'+esc(x.date||'')+' · <b>'+esc(x.plate||'')+'</b> · '+esc(x.vendor||x.category||'')+(x.uploaded_by_name?'<br><span class="muted">by '+esc(x.uploaded_by_name)+'</span>':'')+'</span><b>'+money(x.amount)+'</b></li>';}).join(''):'<li class="muted">Nothing saved from phones yet.</li>';})
-  .catch(function(e){$('recentList').innerHTML='<li class="muted">'+esc(e.message)+'</li>';});};
+var EXP_ALL=null,EXP_Q='';
+function carName(plate,vin){var p=(plate||'').toUpperCase().replace(/[^A-Z0-9]/g,'');for(var i=0;i<CARS.length;i++){var c=CARS[i];if((c.plate||'').toUpperCase().replace(/[^A-Z0-9]/g,'')===p)return c.name+(c.plate?' · '+c.plate:'');}return plate||vin||'(unassigned)';}
+function liDesc(it){return (it&&(it.description||it.desc||it.name||it.item||''))+'';}
+function liAmt(it){return it&&(it.amount!=null?it.amount:(it.amt!=null?it.amt:(it.price!=null?it.price:null)));}
+function expBlob(x){var li=(x.line_items||[]).map(function(it){var a=liAmt(it);return liDesc(it)+' '+(a!=null?a:'');}).join(' ');return [carName(x.plate,x.vin),x.plate||'',x.vendor||'',x.category||'',x.note||'',x.date||'',x.invoice_no||'',(+x.amount||0).toFixed(2),li].join(' ').toLowerCase();}
+function hl(s,toks){s=esc(s);(toks||[]).forEach(function(t){if(!t)return;var re=new RegExp('('+t.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+')','ig');s=s.replace(re,'<mark>$1</mark>');});return s;}
+function renderExp(){
+  var ul=$('recentList');if(!ul)return;
+  if(EXP_ALL==null){ul.innerHTML='<li class="muted">Loading…</li>';return;}
+  var q=(EXP_Q||'').trim().toLowerCase(),toks=q?q.split(/\s+/):[];
+  [].forEach.call(document.querySelectorAll('#invChips .chip'),function(c){var qs=(c.getAttribute('data-q')||'').toLowerCase();c.classList.toggle('on',!!(qs&&q.indexOf(qs)>=0));});
+  var list=toks.length?EXP_ALL.filter(function(x){var b=expBlob(x);return toks.every(function(t){return b.indexOf(t)>=0;});}):EXP_ALL;
+  var nt=$('invNote');if(nt)nt.textContent=(toks.length?('Showing '+list.length+' of '+EXP_ALL.length):(EXP_ALL.length+' expense'+(EXP_ALL.length===1?'':'s')))+' · tap a receipt to see the photo';
+  if(!list.length){ul.innerHTML='<li class="muted">'+(toks.length?('No match for \u201c'+esc(EXP_Q)+'\u201d. Try a vendor (AutoZone), a part, a plate or an invoice #.'):'No expenses yet.')+'</li>';return;}
+  ul.innerHTML=list.map(function(x){
+    var thumb=x.photo_url?'<img class="exthumb" data-recimg src="'+esc(x.photo_url)+'" alt="receipt">':'<span class="noimg">\u25a1</span>';
+    var bits=[];if(x.date)bits.push(esc(x.date));if(x.vendor)bits.push(hl(x.vendor,toks));if(x.category)bits.push(hl(x.category,toks));if(x.note)bits.push(hl(x.note,toks));if(x.invoice_no)bits.push('inv '+hl(x.invoice_no,toks));
+    var liHtml='';
+    if(toks.length&&Array.isArray(x.line_items)){var hits=x.line_items.filter(function(it){var d=liDesc(it).toLowerCase();return toks.some(function(t){return d.indexOf(t)>=0;});});if(hits.length)liHtml='<div class="exli">'+hits.map(function(it){var a=liAmt(it);return '\u21b3 '+hl(liDesc(it),toks)+(a!=null?' \u2014 '+money(+a||0):'');}).join('<br>')+'</div>';}
+    return '<li>'+thumb+'<div class="exmain"><div class="exveh">'+esc(carName(x.plate,x.vin))+'</div><div class="exmeta">'+bits.join(' · ')+'</div>'+liHtml+(x.uploaded_by_name?'<div class="exmeta">by '+esc(x.uploaded_by_name)+'</div>':'')+'</div><b class="examt">'+money(x.amount)+'</b></li>';
+  }).join('');
+}
+$('recentBtn').onclick=function(){var r=$('recent');r.classList.remove('hidden');r.scrollIntoView({behavior:'smooth'});
+  if(EXP_ALL==null){$('recentList').innerHTML='<li class="muted">Loading…</li>';
+    api('GET','?what=expenses').then(function(j){EXP_ALL=j.expenses||[];renderExp();}).catch(function(e){$('recentList').innerHTML='<li class="muted">'+esc(e.message)+'</li>';});
+  }else renderExp();};
+(function(){var s=$('invSearch');if(s)s.oninput=function(){EXP_Q=s.value;renderExp();};
+  [].forEach.call(document.querySelectorAll('#invChips .chip'),function(c){c.onclick=function(){var q=c.getAttribute('data-q')||'',box=$('invSearch'),cur=(box&&box.value||''),e2=q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');if(cur.toLowerCase().indexOf(q.toLowerCase())>=0)cur=cur.replace(new RegExp('\\b'+e2+'\\b','ig'),'').replace(/\s+/g,' ').trim();else cur=(cur+' '+q).trim();if(box)box.value=cur;EXP_Q=cur;renderExp();};});})();
 $('recentClose').onclick=function(){$('recent').classList.add('hidden');};
 window.addEventListener('beforeunload',function(e){if(Object.keys(INV).some(function(k){return INV[k].state==='ready'||INV[k].state==='reading';})){e.preventDefault();e.returnValue='';}});
 })();
