@@ -700,15 +700,28 @@ function summarize(lines,items,category,vendor){
   var more=bits.length>4?' +'+(bits.length-4)+' more':'';
   return bits.slice(0,4).join('; ')+more;
 }
-/* a car-wash membership signup (one membership per car): the page then asks for a photo of the windshield sticker */
+/* UWC = Mister's "Unlimited Wash Club". OCR mangles UWC into UNC/UHC/UKC/UMC, and the line may say
+   SIGNUP or REACTIVATION — all of them are the same Base EX UWC plan, so normalize to one clean name. */
+var UWC_RE=/\bU[WNHKM]C\b|unlimited\s*wash|wash\s*club/i;
+var WASH_EVENT_RE=/sign\s*-?\s*up|re-?activat|reactivat|renew|membership|unlimited\s*plan|monthly\s*plan|wash\s*pass/i;
+function washPlan(desc,text){
+  if(UWC_RE.test((desc||'')+' '+(text||'')))return 'Base EX UWC';
+  var p=(desc||'').replace(/\b(sign\s*-?\s*up|re-?activat\w*|reactivat\w*|activat\w*|renew\w*)\b/ig,'').replace(/\s{2,}/g,' ').replace(/[\s:]+$/,'').trim();
+  return p||'Base EX UWC';
+}
+/* a car-wash membership signup/reactivation (one membership per car): the page then asks for a sticker photo */
 function findWashMembership(text,r){
   var washy=r.category==='Cleaning / Detail'||/car\s*wash/i.test(r.vendor||'');
-  if(!washy||!/unlimited\s*wash|wash\s*club|\bUWC\b|membership|member\s*sign|sign\s*-?\s*up|unlimited\s*plan|monthly\s*plan|wash\s*pass/i.test(text))return null;
+  if(!washy||!(UWC_RE.test(text)||WASH_EVENT_RE.test(text)))return null;
   var pl=text.match(/plate\s*[:.]?\s*(\d{4,16})([^\n]*)\n?([^\n]*)/i),mem0='';
   if(pl){mem0=pl[1];if(mem0.length<12){var more=((pl[2]+' '+pl[3]).match(/(\d{3,12})\s*$/m)||(pl[3].match(/(\d{3,12})/))||[])[1]||'';if((mem0+more).length===12)mem0+=more;}}
   var mem=mem0||(text.match(/barcode[\s\S]{0,40}?(\d{10,16})/i)||text.match(/member(?:ship)?\s*(?:#|no\.?|number|id)\s*:?\s*([A-Z0-9\-]{5,20})/i)||[])[1]||'';
   var bd=(text.match(/on\s*the\s*(\d{1,2})(?:st|nd|rd|th)?\b[\s\S]{0,25}?(?:of\s*each|every)\s*month/i)||[])[1]||'';
-  return {member_no:mem,billing_day:bd,amount:r.items[0]&&/sign\s*-?\s*up|wash|club|plan|member/i.test(r.items[0].desc)?r.items[0].amount:null,plan:((r.items[0]&&r.items[0].desc)||'').replace(/[\s:]+$/,'')};
+  /* the monthly charge = the UWC/signup/reactivation item line, else the receipt total (a membership receipt's total IS the monthly) */
+  var item=(r.items||[]).filter(function(it){return UWC_RE.test(it.desc||'')||WASH_EVENT_RE.test(it.desc||'');})[0]||(r.items&&r.items[0]);
+  var amt=(item&&item.amount!=null)?item.amount:(r.total!=null?r.total:null);
+  var event=/re-?activat|reactivat|renew/i.test(text)?'reactivation':(/sign\s*-?\s*up/i.test(text)?'signup':'');
+  return {member_no:mem,billing_day:bd,amount:amt,plan:washPlan(item&&item.desc,text),event:event};
 }
 /* gallons on a pump receipt: "REGULAR 10.503G", "UNLEAD REG 13.503G", "Regular CR #03 16.060G" (the G often reads as 6, 0 or 9) */
 var GAL_RE=/\b(?:\w{0,2}egular|ular|unleaded|unlead|premium|plus|super|diesel|unl|reg|mid\w*)\b[^\n\d]{0,10}?(?:#\s*\d{1,2}\s+)?(\d{1,3}\s?\.\s?\d{3})[G0-9]?(?!\d)/i;
@@ -1052,7 +1065,7 @@ function fill(o){
     if(!o.noteEdited){f('note').value=(r.summary||'')+' · another car on the same bill';o.noteAuto=f('note').value;}}
   oilBox(o);
   o.items=r.items;
-  if(r.wash&&!o.washSeen){o.washSeen=true;var wb=el.querySelector('[data-wash]');wb.classList.remove('hidden');el.querySelector('[data-washon]').checked=true;
+  if(r.wash&&!o.washSeen){o.washSeen=true;o.washPlan=r.wash.plan;var wb=el.querySelector('[data-wash]');wb.classList.remove('hidden');el.querySelector('[data-washon]').checked=true;
     var wv=function(k,v){var i=el.querySelector('[data-w='+k+']');if(v&&!i.value)i.value=v;};
     wv('member_no',r.wash.member_no);wv('billing_day',r.wash.billing_day||(r.date?String(+r.date.slice(8,10)):''));wv('monthly_amount',r.wash.amount?r.wash.amount.toFixed(2):r.total!=null?r.total.toFixed(2):'');}
   else if(!r.wash&&!o.washSeen&&(r.category==='Cleaning / Detail'||/car\s*wash/i.test(r.vendor||''))){el.querySelector('[data-wash]').classList.remove('hidden');el.querySelector('[data-washbody]').classList.add('hidden');}
@@ -1087,7 +1100,7 @@ function save(o){
     var wget=function(k){return el.querySelector('[data-w='+k+']').value.trim();};
     if(!o.sticker){setStatus(o,'Add a photo of the membership sticker','err');wbox.scrollIntoView({block:'center'});return Promise.resolve();}
     if(!wget('sticker_no')){setStatus(o,'Enter the number on the sticker','err');el.querySelector('[data-w=sticker_no]').focus();return Promise.resolve();}
-    b.membership={vendor:b.vendor,sticker_no:wget('sticker_no'),member_no:wget('member_no'),monthly_amount:wget('monthly_amount'),billing_day:wget('billing_day'),plan:((o.items&&o.items[0]&&o.items[0].desc)||'').replace(/[\s:]+$/,''),sticker_image:o.sticker};
+    b.membership={vendor:b.vendor,sticker_no:wget('sticker_no'),member_no:wget('member_no'),monthly_amount:wget('monthly_amount'),billing_day:wget('billing_day'),plan:(o.washPlan||washPlan((o.items&&o.items[0]&&o.items[0].desc),'')),sticker_image:o.sticker};
   }
   o.state='saving';setStatus(o,'Saving…');el.querySelector('[data-save]').disabled=true;
   b.image=stack(o.imgs);
