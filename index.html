@@ -255,7 +255,17 @@ SESSION=load('er_inv_session')||'';
 if(SESSION)enter().catch(function(){showGate('login');});else showGate(load('er_inv_user')?'login':'join');
 
 /* ---------- images ---------- */
-function fileToImg(file){return new Promise(function(res,rej){var u=URL.createObjectURL(file),i=new Image();i.onload=function(){res(i);};i.onerror=function(){rej(new Error('Could not open that photo'));};i.src=u;});}
+/* Load a photo, revoking the blob URL after. Very large phone photos (Samsung/high-MP, 50-108MP) are capped to a
+   working size so the many canvas copies downstream don't exhaust memory on the phone; iPhone 12MP (<=4096) passes
+   through untouched, so its proven path is unchanged. */
+function fileToImg(file){return new Promise(function(res,rej){var u=URL.createObjectURL(file),i=new Image();
+  i.onload=function(){try{URL.revokeObjectURL(u);}catch(e){}
+    var W=i.naturalWidth||i.width,H=i.naturalHeight||i.height,mx=Math.max(W,H),CAP=4096;
+    if(mx>CAP){var s=CAP/mx,c=document.createElement('canvas');c.width=Math.max(1,Math.round(W*s));c.height=Math.max(1,Math.round(H*s));
+      try{c.getContext('2d').drawImage(i,0,0,c.width,c.height);return res(c);}catch(e){}}
+    res(i);};
+  i.onerror=function(){try{URL.revokeObjectURL(u);}catch(e){}rej(new Error('Could not open that photo'));};
+  i.src=u;});}
 function scaled(img,max){var W=img.naturalWidth||img.width,H=img.naturalHeight||img.height,s=Math.min(1,max/Math.max(W,H));var c=document.createElement('canvas');c.width=Math.round(W*s);c.height=Math.round(H*s);c.getContext('2d').drawImage(img,0,0,c.width,c.height);return c;}
 /* grey + contrast stretch helps OCR on phone photos of paper */
 /* Find the receipt in the photo: the largest solid patch of white, low-colour pixels. When it's a small part of
@@ -1236,7 +1246,7 @@ $('invoices').addEventListener('change',function(e){
     fileToImg(sf).then(function(img){
       o.sticker=scaled(img,1600).toDataURL('image/jpeg',.85);var ti=card.querySelector('[data-stickerimg]');ti.src=o.sticker;ti.classList.remove('hidden');
       if(o.state==='ready')setStatus(o,'Sticker photo added. Reading its number…');
-      return ocr(forOcr(img)).then(function(tx){var n=stickerNumber(tx);return n||readSticker(img);}).then(function(n){
+      return readStickerBest(img).then(function(n){
         var si=card.querySelector('[data-w=sticker_no]'),mi=card.querySelector('[data-w=member_no]');
         if(n&&!si.value)si.value=n;
         /* Mister's windshield sticker barcode is the membership's barcode number too */
@@ -1260,6 +1270,18 @@ function stickerCrop(img){var W=img.naturalWidth||img.width,H=img.naturalHeight|
     var bw=x1-x0+1,bh=y1-y0+1,ar=bw/bh;if(ar>=1.8&&ar<=6&&n/(bw*bh)>.5&&bw>w*.2&&(!best||n>best.n))best={n:n,x0:x0,y0:y0,bw:bw,bh:bh};}
   if(!best)return null;var sx=best.x0/k,sy=best.y0/k,sw=best.bw/k,sh=best.bh/k,up=Math.max(1,1800/sw),o=document.createElement('canvas');
   o.width=Math.round(sw*up);o.height=Math.round(sh*up);var g2=o.getContext('2d');g2.imageSmoothingQuality='high';g2.drawImage(img,sx,sy,sw,sh,0,0,o.width,o.height);return o;}
+/* Read the sticker's number cross-platform. A sticker snapped in portrait (common on Android/Samsung held
+   upright) lands sideways, and stickerCrop wants a strip wider than tall, so it would miss it. Try the photo
+   as-is, then at each quarter turn, stopping as soon as a full-length (>=10-digit) barcode is found; otherwise
+   keep the longest number seen. The upright case stays as fast as before (extra turns run only on a miss). */
+function readStickerBest(img){
+  var best='',dig=function(s){return String(s).replace(/\D/g,'').length;},take=function(n){if(n&&dig(n)>dig(best))best=n;};
+  return [0,90,270,180].reduce(function(p,d){return p.then(function(){
+    if(dig(best)>=10)return;var im=d?rotateImg(img,d):img;
+    return ocr(forOcr(im)).then(function(tx){take(stickerNumber(tx));
+      if(dig(best)>=10)return;return readSticker(im).then(function(n){take(n);});});
+  });},Promise.resolve()).then(function(){return best;}).catch(function(){return best;});
+}
 function readSticker(img){var cv=stickerCrop(img);if(!cv)return Promise.resolve('');
   var band=function(a){var o=document.createElement('canvas');o.width=Math.round(cv.width*(a[1]-a[0]));o.height=Math.round(cv.height*(a[3]-a[2]));
     o.getContext('2d').drawImage(cv,cv.width*a[0],cv.height*a[2],o.width,o.height,0,0,o.width,o.height);return o;};
